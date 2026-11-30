@@ -2,6 +2,7 @@
 
 Copyright (c) 2026 Nextstars and the Next Private Server developers.
 Website: https://nextps.lol/
+Contact: contact@nextps.lol
 
 ## 1. Definitions
 
@@ -55,13 +56,15 @@ or a Derivative Work, it is Commercial Use.
 Commercial licenses for the Software are never sold. In rare cases the Licensor may grant a
 free exception, at its sole discretion. Such an exception is valid only if given in writing by
 the Licensor, applies only to the person and use named in it, and may be withdrawn at any time.
+Requests can be sent to contact@nextps.lol.
 
 ### 3.4 Videos, streams and other content
 
 Despite section 3.3, making videos, livestreams, screenshots, guides, reviews and similar
 content that shows or discusses the Software is allowed, including on channels that earn money
 from ads, sponsorships or memberships, as long as You do not sell, distribute or charge for
-access to the Software or a Derivative Work itself. Please credit NPS and link to https://nextps.lol/ when You do.
+access to the Software or a Derivative Work itself. Please credit NPS and link to
+https://nextps.lol/ when You do.
 
 ## 4. Enforcement
 
@@ -72,6 +75,8 @@ If the Licensor has reason to believe that a project is made from the Software, 
 changed, and that it fails to give credit or is being used commercially, the Licensor may, without
 prior notice, file takedown requests (including DMCA notices) with any host, store, platform or
 service provider involved, and may take any other action available under law.
+
+To report a project that breaks this license, contact contact@nextps.lol.
 
 ## 5. Third-party content
 

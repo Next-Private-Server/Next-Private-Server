@@ -52,8 +52,16 @@ You may not make any Commercial Use of the Software or any Derivative Work. Cove
 Your own costs does not make an exception: if money is collected in connection with the Software
 or a Derivative Work, it is Commercial Use.
 
-Written permission for commercial use may be requested from the Licensor through
-https://nextps.lol/. Any such permission is valid only if given in writing by the Licensor.
+Commercial licenses for the Software are never sold. In rare cases the Licensor may grant a
+free exception, at its sole discretion. Such an exception is valid only if given in writing by
+the Licensor, applies only to the person and use named in it, and may be withdrawn at any time.
+
+### 3.4 Videos, streams and other content
+
+Despite section 3.3, making videos, livestreams, screenshots, guides, reviews and similar
+content that shows or discusses the Software is allowed, including on channels that earn money
+from ads, sponsorships or memberships, as long as You do not sell, distribute or charge for
+access to the Software or a Derivative Work itself. Please credit NPS and link to https://nextps.lol/ when You do.
 
 ## 4. Enforcement
 

@@ -21,7 +21,7 @@ from msm_playerdata import (
     save_player,
 )
 from msm_protocol import SFSLong, SFSIntArray
-from msm_store import load_db_json, normalize_db_payload
+from msm_store import load_db_chunks, load_db_json, normalize_db_payload
 
 
 def _clubbox_open():
@@ -410,8 +410,7 @@ def _costume_definition(costume_id):
     global _costume_defs_cache
     if _costume_defs_cache is None:
         defs = {}
-        for db_name in ("db_costumes", "db_costumes_2"):
-            data = load_db_json(db_name) or {}
+        for data in load_db_chunks("db_costumes"):
             for c in data.get("costume_data") or []:
                 cid = c.get("id")
                 if cid is not None:

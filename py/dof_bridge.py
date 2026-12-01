@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import random
 import secrets
 import string
@@ -895,6 +896,7 @@ def apply_client_state(state):
         if base is None:
             base = json.loads(json.dumps(save["sync_data"]))
         merge_into_save(save, base, state)
+        clamp_inventory(save)
         write_save(save)
         remember_client_state(device_id, state)
         return "merged"
@@ -911,10 +913,38 @@ def inv_add(save, entity_id, delta):
     contents = save["sync_data"]["inventory"]["inv_items"]["contents"]
     for pair in contents:
         if pair[0] == entity_id:
-            pair[1] = max(0, pair[1] + delta)
+            pair[1] = min(STARTER_CURRENCY, max(0, pair[1] + delta))
             return pair[1]
     contents.append([entity_id, max(0, delta)])
     return max(0, delta)
+
+
+def clamp_inventory(save):
+    inventory = (save.get("sync_data") or {}).get("inventory") or {}
+    for pair in (inventory.get("inv_items") or {}).get("contents") or []:
+        if (
+            isinstance(pair, list)
+            and len(pair) > 1
+            and isinstance(pair[1], (int, float))
+            and pair[1] > STARTER_CURRENCY
+        ):
+            pair[1] = STARTER_CURRENCY
+    box = ((save.get("sync_data") or {}).get("tokenBox") or {}).get("tokenBox") or {}
+    for reward in box.get("token") or []:
+        if (
+            isinstance(reward, dict)
+            and isinstance(reward.get("count"), (int, float))
+            and reward["count"] > STARTER_CURRENCY
+        ):
+            reward["count"] = STARTER_CURRENCY
+
+
+def repair_order_timers(save):
+    quests = (save.get("sync_data") or {}).get("quests") or {}
+    for order in quests.get("orders") or []:
+        quest = order.get("quest") if isinstance(order, dict) else None
+        if isinstance(quest, dict) and not isinstance(quest.get("timer"), dict):
+            quest["timer"] = {"start": int(time.time() * 1000)}
 
 
 def find_entity(save, instance_id):
@@ -1188,7 +1218,6 @@ COMMAND_HANDLERS = {
 def _housekeeping_ack(save):
     now_ms = int(time.time() * 1000)
     mail = save["sync_data"]["mail"]["mail"]
-    token_count = inv_get(save, 779)
     return [
         {
             "command": 320,
@@ -1219,14 +1248,7 @@ def _housekeeping_ack(save):
             },
         },
         {"command": 1730, "when": now_ms, "nextReset": now_ms},
-        {
-            "command": 323,
-            "when": now_ms,
-            "data": {
-                "token": [{"time": now_ms, "entity": 779, "count": token_count}],
-                "last_timestamp": 0,
-            },
-        },
+        {"command": 323, "when": now_ms, "data": {"token": [], "last_timestamp": 0}},
     ]
 
 
@@ -1264,6 +1286,8 @@ def handle_auth_login(device_id, bbb_device_id):
     save = load_or_create_save(device_id, bbb_device_id)
     repair_islands(save)
     raise_monster_levels(save)
+    clamp_inventory(save)
+    repair_order_timers(save)
     toggles = dof_toggles()
     coupons, server_text, schedule = _static_auth_data()
     if toggles.get("events_always_on"):
@@ -1296,6 +1320,59 @@ def handle_auth_login(device_id, bbb_device_id):
         },
         {"type": 104, "clock": int(time.time() * 1000)},
     ], save
+
+
+def server_choice():
+    try:
+        choice = json.loads(
+            (_base_dir() / "server_choice.json").read_text(encoding="utf-8")
+        )
+        if (
+            choice.get("mode") in ("official", "custom")
+            and choice.get("server")
+            and choice.get("auth")
+        ):
+            return choice
+    except (OSError, ValueError, AttributeError):
+        pass
+    local = f"http://127.0.0.1:{PORT}/"
+    return {"mode": "private", "server": local, "auth": local}
+
+
+def hook_request(text):
+    return None
+
+
+def hook_response(text):
+    return None
+
+
+_SECRET_FIELDS = re.compile(
+    r'("(?:password|access_token|token|auth_token)"\s*:\s*)"[^"]*"'
+)
+
+
+def run_game_hook(kind, text):
+    try:
+        with _traffic_log().open("a", encoding="utf-8") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "GAME": kind,
+                        "body": _SECRET_FIELDS.sub(r'\1"***"', text)[:4000],
+                    }
+                )
+                + "\n"
+            )
+    except OSError:
+        pass
+    try:
+        replacement = (hook_request if kind == "request" else hook_response)(text)
+    except Exception:
+        logger.exception("Game %s hook failed", kind)
+        return ""
+    return replacement or ""
 
 
 class DofHandler(BaseHTTPRequestHandler):
@@ -1362,7 +1439,19 @@ class DofHandler(BaseHTTPRequestHandler):
             record_client_error(body_text)
             self._send_plain("ok")
             return
+        if segment == "nps_server_address":
+            choice = server_choice()
+            logger.info("Game asked for the server address: %s", choice["mode"])
+            self._send_plain(f"SERVER={choice['server']}\nAUTH={choice['auth']}\n")
+            return
+        if segment in ("nps_hook_request", "nps_hook_response"):
+            self._send_plain(run_game_hook(segment.rsplit("_", 1)[-1], body_text))
+            return
         if segment == "nps_state":
+            if server_choice()["mode"] != "private":
+
+                self._send_plain("ok")
+                return
             try:
                 outcome = apply_client_state(json.loads(body_text))
             except Exception as exc:

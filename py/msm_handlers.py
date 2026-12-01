@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -50,7 +51,13 @@ from msm_playerdata import (
     grant_inventory_item,
 )
 from msm_protocol import SFSFloat, SFSLong
-from msm_store import load_db_json, load_user_data, normalize_db_payload, save_user_data
+from msm_store import (
+    db_chunk_names,
+    load_db_json,
+    load_user_data,
+    normalize_db_payload,
+    save_user_data,
+)
 
 logger = logging.getLogger("msm.handlers")
 DEFAULT_USERNAME = "Nextstars"
@@ -1935,6 +1942,7 @@ def _auto_report_handler_error(command, exc, username):
                 "message": f"command={command } username={username }\n\n{traceback .format_exc ()}",
                 "logs": "",
                 "source": "launcher-server",
+                "appVersion": os.environ.get("NPS_APP_VERSION", ""),
             }
         ).encode("utf-8")
         request = urllib.request.Request(
@@ -3664,11 +3672,11 @@ def handle_command(command, params):
         )
     logger.info("command %s handled by db capture", command)
     payloads = [dict(data)]
-    for i in range(2, 10):
-        chained = load_db_json(f"{command }_{i }")
-        if chained is None:
-            break
-        payloads.append(dict(chained))
+
+    for chunk in db_chunk_names(command)[1:]:
+        chained = load_db_json(chunk)
+        if chained is not None:
+            payloads.append(dict(chained))
     if command.startswith("db_"):
         for payload in payloads:
             if "numChunks" in payload or len(payloads) > 1:

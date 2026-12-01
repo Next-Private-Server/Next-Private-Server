@@ -4,7 +4,7 @@ import struct
 import msm_toggles
 import time
 import unicodedata
-from msm_store import load_db_json
+from msm_store import db_chunk_names, load_db_chunks, load_db_json
 
 PAIRONORMAL_ISLAND_TYPE = 31
 AMBER_ISLAND_TYPE = 22
@@ -36,18 +36,11 @@ def _decode_db_number(value, default=0):
     return value
 
 
-_STRUCTURE_DB_NAMES = [
-    "db_structures",
-    "db_structure",
-    "db_structure_2",
-    "db_structure_3",
-    "db_structure_4",
-    "db_structure_5",
-    "db_structure_6",
-    "db_structure_7",
-    "db_structure_8",
-    "db_structure_9",
-]
+def _structure_db_names():
+
+    return ["db_structures"] + db_chunk_names("db_structure")
+
+
 _structure_defs_cache = None
 _monster_defs_cache = None
 
@@ -60,7 +53,7 @@ def _structure_array(data):
 
 def _build_structure_defs():
     defs = {}
-    for name in _STRUCTURE_DB_NAMES:
+    for name in _structure_db_names():
         arr = _structure_array(load_db_json(name))
         if not arr:
             continue
@@ -130,14 +123,8 @@ def _build_monster_defs():
 
 
 def _load_db_chunk_chain(name):
-    data = load_db_json(name)
-    if data is not None:
-        yield data
-    for i in range(2, 10):
-        data = load_db_json(f"{name }_{i }")
-        if data is None:
-            break
-        yield data
+
+    return load_db_chunks(name)
 
 
 def get_monster_definition(monster_id):

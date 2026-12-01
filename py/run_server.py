@@ -1,6 +1,22 @@
 import asyncio
 import os
 import sys
+import time
+
+if os.name == "nt":
+
+    _replace = os.replace
+
+    def _replace_when_free(src, dst, **kwargs):
+        for attempt in range(10):
+            try:
+                return _replace(src, dst, **kwargs)
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+
+    os.replace = _replace_when_free
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -8,18 +24,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ.setdefault("NPS_BASE_DIR", HERE)
 
+try:
+    import msm_datamerge
+
+    msm_datamerge.keep_user_data(os.path.join(HERE, "SFS2X", "extensions", "MSM"))
+except Exception as exc:
+    print(f"[NPS] Could not carry data changes over: {type(exc).__name__}: {exc}")
+
 import bridge_core
 import msm_protocol
 from fastapi.responses import JSONResponse
-
-
-async def _nps_health():
-    return JSONResponse({"nps_server": True})
-
-
-bridge_core.app.add_api_route("/nps_health", _nps_health, methods=["GET"])
-bridge_core.app.router.routes.insert(0, bridge_core.app.router.routes.pop())
-
 
 _inner_build_raw_frame = msm_protocol.build_raw_frame
 

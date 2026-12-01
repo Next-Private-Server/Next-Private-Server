@@ -1947,41 +1947,53 @@ def _harmonization_rare_chance():
     return rare / total
 
 
-_HARMONIZATION_DISH_COUNT_KEYS = (
-    ("harmonization_rate_single", 1),
-    ("harmonization_rate_double", 2),
-    ("harmonization_rate_triple", 3),
-    ("harmonization_rate_quad", 4),
-)
-
-
-def _harmonization_dish_count(max_available):
-    if max_available <= 0:
-        return 0
+def _harmonization_element_weights():
     if not msm_toggles.is_enabled("harmonization_luck"):
-        return min(2, max_available)
-    choices = [
-        (
-            count,
-            msm_toggles.get_int(key, 100 if count == 1 else 0, minimum=0, maximum=100),
+        return None
+    weights = {
+        count: msm_toggles.get_int(
+            key, 100 if count == 1 else 0, minimum=0, maximum=100
         )
-        for key, count in _HARMONIZATION_DISH_COUNT_KEYS
-    ]
-    total = sum(weight for _count, weight in choices)
-    if total <= 0:
-        return min(2, max_available)
-    roll = random.randrange(total)
-    for count, weight in choices:
-        if roll < weight:
-            return min(count, max_available)
-        roll -= weight
-    return min(2, max_available)
+        for key, count in (
+            ("harmonization_rate_single", 1),
+            ("harmonization_rate_double", 2),
+            ("harmonization_rate_triple", 3),
+            ("harmonization_rate_quad", 4),
+        )
+    }
+    return weights if sum(weights.values()) > 0 else None
+
+
+def _pick_species(definition, ready):
+    requirements = definition.get("primordial_requirements") or []
+    weights = _harmonization_element_weights()
+    chosen = list(ready[:2])
+    if weights:
+        groups = {
+            count: [m for m in requirements if len(_monster_genes(m)) == count]
+            for count, weight in weights.items()
+            if weight > 0
+        }
+        groups = {count: members for count, members in groups.items() if members}
+        counts = list(groups)
+        while len(chosen) < 2 and counts:
+            count = random.choices(counts, weights=[weights[c] for c in counts])[0]
+            fresh = [m for m in groups[count] if m not in chosen]
+            chosen.append(random.choice(fresh or groups[count]))
+        return chosen
+    groups_pool = [m for m in requirements if len(_monster_genes(m)) in (2, 3)]
+    rest = [m for m in groups_pool if m not in chosen]
+    random.shuffle(rest)
+    while len(chosen) < 2 and rest:
+        chosen.append(rest.pop())
+    return chosen
 
 
 _rare_map_cache = None
 
 
 def _rare_id_for(common_id):
+
     global _rare_map_cache
     if _rare_map_cache is None:
         from msm_store import load_db_json
@@ -1990,7 +2002,7 @@ def _rare_id_for(common_id):
         _rare_map_cache = {
             r["common_id"]: r["rare_id"]
             for r in data.get("rare_monster_data") or []
-            if r.get("can_rarify")
+            if r.get("rare_id")
         }
     return _rare_map_cache.get(common_id)
 
@@ -2089,28 +2101,18 @@ def _dish_harmonizer_gene_inventory(player_object, structure=None):
 def _pick_results(definition, structure):
     primary = definition.get("primary_gene", "")
     state = _target_state(structure)
-    pool = [
-        m
-        for m in definition.get("primordial_requirements") or []
-        if len(_monster_genes(m)) in (2, 3)
-    ]
-    if not pool:
-        return []
-    chosen = []
+    ready = []
     for g in (2, 3):
         entry = state.get(str(g))
         if (
             isinstance(entry, dict)
             and int(entry.get("c", 0) or 0) >= _grant_num(g)
-            and entry.get("t") not in chosen
+            and entry.get("t") not in ready
         ):
-            chosen.append(entry["t"])
-    target_count = _harmonization_dish_count(len(pool))
-    chosen = chosen[:target_count]
-    rest = [m for m in pool if m not in chosen]
-    random.shuffle(rest)
-    while len(chosen) < target_count and rest:
-        chosen.append(rest.pop())
+            ready.append(entry["t"])
+    chosen = _pick_species(definition, ready)
+    if not chosen:
+        return []
     rare_chance = _harmonization_rare_chance()
     results = []
     for i, base in enumerate(chosen):

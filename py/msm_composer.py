@@ -20,6 +20,16 @@ def is_composer_island(island):
     return isinstance(island, dict) and island_type_of(island) == COMPOSER_ISLAND_TYPE
 
 
+def _as_int(value):
+
+    if isinstance(value, (list, tuple)):
+        value = next((v for v in value if isinstance(v, (int, float, str))), 0)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _songs(player_object):
     songs = player_object.get("songs")
     if not isinstance(songs, list):
@@ -81,7 +91,7 @@ def find_song(player_object, island_uid):
     if not island_uid:
         return None
     for song in _songs(player_object):
-        if isinstance(song, dict) and int(song.get("island", 0) or 0) == island_uid:
+        if isinstance(song, dict) and _as_int(song.get("island")) == island_uid:
             return song
     return None
 
@@ -233,7 +243,7 @@ def wire_song(song):
         "time_numerator": int(
             song.get("time_numerator", DEFAULT_TIME_NUMERATOR) or DEFAULT_TIME_NUMERATOR
         ),
-        "island": SFSLong(int(song.get("island", 0) or 0)),
+        "island": SFSLong(_as_int(song.get("island"))),
         "tempo": int(song.get("tempo", DEFAULT_TEMPO) or DEFAULT_TEMPO),
         "key_sig": int(song.get("key_sig", 0) or 0),
         "user": SFSLong(int(song.get("user", 0) or 0)),

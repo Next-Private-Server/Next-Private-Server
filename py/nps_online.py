@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -324,32 +325,74 @@ def _request(method, path, body_obj=None, _retrying=False):
 
 _LIST_CACHE = {}
 _LIST_CACHE_TTL = 3.0
+_LIST_REFRESHING = set()
+_SNAPSHOT_LOCK = threading.Lock()
+_PENDING_SNAPSHOT = None
+_SNAPSHOT_SENDING = False
 
 
 def invalidate_list_cache():
     _LIST_CACHE.clear()
 
 
-def _cached_list(name, path, ok_code):
-    now = time.time()
-    hit = _LIST_CACHE.get(name)
-    if hit is not None and now - hit[0] < _LIST_CACHE_TTL:
-        return hit[1]
+def _fetch_list(name, path, ok_code):
     result = _request("GET", path)
-    value = (
-        (result.get("requests") or result.get("friends") or [])
-        if (result and result.get("code") == ok_code)
-        else []
-    )
-    _LIST_CACHE[name] = (now, value)
+    if result and result.get("code") == ok_code:
+        value = result.get("requests") or result.get("friends") or []
+    else:
+        value = _LIST_CACHE.get(name, (0, []))[1]
+    _LIST_CACHE[name] = (time.time(), value)
     return value
 
 
+def _refresh_list(name, path, ok_code):
+    try:
+        _fetch_list(name, path, ok_code)
+    finally:
+        _LIST_REFRESHING.discard(name)
+
+
+def _cached_list(name, path, ok_code):
+
+    hit = _LIST_CACHE.get(name)
+    if hit is None:
+        return _fetch_list(name, path, ok_code)
+    if time.time() - hit[0] >= _LIST_CACHE_TTL and name not in _LIST_REFRESHING:
+        _LIST_REFRESHING.add(name)
+        threading.Thread(
+            target=_refresh_list, args=(name, path, ok_code), daemon=True
+        ).start()
+    return hit[1]
+
+
+def _send_snapshots():
+    global _PENDING_SNAPSHOT, _SNAPSHOT_SENDING
+    while True:
+        with _SNAPSHOT_LOCK:
+            body, _PENDING_SNAPSHOT = _PENDING_SNAPSHOT, None
+            if body is None:
+                _SNAPSHOT_SENDING = False
+                return
+        try:
+            _request("POST", "/api/snapshot", {"snapshot": json.loads(body)})
+        except Exception as e:
+            logger.warning(
+                "nps_online snapshot upload failed: %s", e.__class__.__name__
+            )
+
+
 def push_snapshot(snapshot):
+    global _PENDING_SNAPSHOT, _SNAPSHOT_SENDING
     if not is_configured():
         return False
-    result = _request("POST", "/api/snapshot", {"snapshot": snapshot})
-    return bool(result and result.get("code") == 96)
+    body = json.dumps(snapshot)
+    with _SNAPSHOT_LOCK:
+        _PENDING_SNAPSHOT = body
+        if _SNAPSHOT_SENDING:
+            return True
+        _SNAPSHOT_SENDING = True
+    threading.Thread(target=_send_snapshots, daemon=True).start()
+    return True
 
 
 def list_friends():

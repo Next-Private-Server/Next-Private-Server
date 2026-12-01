@@ -1,4 +1,5 @@
 import shutil
+import glob
 import json
 import os
 import tempfile
@@ -46,6 +47,27 @@ def load_db_json(name):
     if name not in _UNCACHED_DB_NAMES:
         _db_cache[name] = data
     return data
+
+
+def db_chunk_names(name):
+    if db_dir is None:
+        raise RuntimeError("msm_store.db_dir not configured")
+    prefix = name + "_"
+    found = []
+    for path in Path(db_dir).glob(f"{glob .escape (name )}*.json"):
+        stem = path.stem
+        if stem == name:
+            found.append((1, stem))
+        elif stem.startswith(prefix) and stem[len(prefix) :].isdigit():
+            found.append((int(stem[len(prefix) :]), stem))
+    return [stem for _, stem in sorted(found)]
+
+
+def load_db_chunks(name):
+    for chunk in db_chunk_names(name):
+        data = load_db_json(chunk)
+        if data is not None:
+            yield data
 
 
 _DB_ARRAY_ID_KEYS = {
@@ -213,6 +235,8 @@ def _atomic_write_json(path, data):
         encoded = json.dumps(data)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(encoded)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_path, path)
     finally:
         if tmp_path.exists():
@@ -312,6 +336,58 @@ def _create_default_save(missing_path):
     return None
 
 
+def _usable_save(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            return isinstance(json.load(fh).get("player_object"), dict)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _recover_player_file(path):
+    folder = path.parent
+    copies = [
+        folder.parent / "players_backup" / path.name,
+        folder / (path.name + ".advedit.bak"),
+        folder / (path.name + ".tmp"),
+    ]
+    copies += folder.glob(f".{glob.escape(path.name)}.*.tmp")
+    good = [c for c in copies if _usable_save(c)]
+    damaged = path.read_bytes()
+    if good:
+        source = max(good, key=lambda c: c.stat().st_mtime)
+        outcome = "restored from a copy"
+    elif not damaged.strip(b"\x00 \t\r\n\xef\xbb\xbf"):
+        roots = [folder, folder.parent / "save_templates"]
+        if db_dir is not None:
+            roots.append(Path(db_dir).parent / "players")
+        source = next(
+            (
+                r / n
+                for r in roots
+                for n in ("MaxedDefault.json", "Starter.json")
+                if r / n != path and _usable_save(r / n)
+            ),
+            None,
+        )
+        if source is None:
+            return False
+        outcome = "was empty with no copy; new save started"
+    else:
+        return False
+    kept = folder.parent / "damaged_saves"
+    kept.mkdir(parents=True, exist_ok=True)
+    (kept / f"{time.time_ns()}_{path.name}").write_bytes(damaged)
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+        tmp.write(source.read_bytes())
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp_path, path)
+    print(f"[Bridge health] damaged player save {outcome}")
+    return True
+
+
 def load_user_data(username):
     path = _player_file(username)
 
@@ -322,15 +398,22 @@ def load_user_data(username):
         if fallback is None:
             raise FileNotFoundError(f"no player data for {username!r} at {path}")
         path = fallback
-    with path.open("r", encoding="utf-8-sig") as fh:
-        try:
-            root = json.load(fh)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            offset = exc.pos if isinstance(exc, json.JSONDecodeError) else exc.start
-            print(
-                f"[Bridge health] player save decode failed: {type(exc).__name__} at offset {offset}"
-            )
-            raise
+
+    def read():
+        with path.open("r", encoding="utf-8-sig") as fh:
+            return json.load(fh)
+
+    try:
+        root = read()
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        offset = exc.pos if isinstance(exc, json.JSONDecodeError) else exc.start
+        print(
+            f"[Bridge health] player save decode failed: {type(exc).__name__} at offset {offset}"
+        )
+        with _lock_for_path(path):
+            if not _usable_save(path) and not _recover_player_file(path):
+                raise
+        root = read()
     po = root.get("player_object")
     if isinstance(po, dict):
 

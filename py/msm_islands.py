@@ -1848,13 +1848,17 @@ def buy_island(username, params):
         new_island["tribal_requests"] = []
         new_island["tribal_quests"] = []
         new_island["tribal_island_data"] = {
-            "chief_name": "@msm_hacks",
-            "name": "@msm_hacks",
+            "chief_name": str(player_object.get("display_name") or ""),
+            "name": str(
+                player_object.get("tribe_name")
+                or player_object.get("display_name")
+                or ""
+            ),
             "user_island_id": SFSLong(user_island_id),
             "chief": SFSLong(existing_user),
             "members": 1,
-            "monsters": 999,
-            "rank": 999999,
+            "monsters": 0,
+            "rank": 0,
         }
 
     if msm_toggles.is_enabled("functioning_currencies"):
@@ -2250,3 +2254,17 @@ def get_island_boosts(username, params):
         "has_boosts": bool(boosts),
         "properties": [],
     }
+
+
+def rename_old_tribes(player_object):
+    own = str(player_object.get("display_name") or "")
+    tribe = str(player_object.get("tribe_name") or "") or own
+    for island in player_object.get("islands") or []:
+        data = island.get("tribal_island_data") if isinstance(island, dict) else None
+
+        if (
+            isinstance(data, dict)
+            and data.get("monsters") == 999
+            and data.get("rank") == 999999
+        ):
+            data.update(name=tribe, chief_name=own, monsters=0, rank=0)

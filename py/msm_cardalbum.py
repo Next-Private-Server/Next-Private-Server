@@ -504,10 +504,33 @@ def _defined_album_ids():
         return []
 
 
+def backfill_card_albums(player_object):
+    albums = player_object.get("card_albums")
+    if not isinstance(albums, list):
+        albums = []
+    existing = {
+        _safe_int(entry.get("card_album_id"))
+        for entry in albums
+        if isinstance(entry, dict)
+    }
+    defined = _defined_album_ids()
+    for album_id in defined:
+        if album_id not in existing:
+            albums.append(_new_album_entry(album_id))
+    player_object["card_albums"] = albums
+    target = active_album_id()
+    if target not in defined:
+        target = defined[-1] if defined else 0
+    if target:
+        player_object["last_card_album"] = target
+        player_object["active_card_album"] = target
+    return albums
+
+
 def card_albums_wire(player_object):
     _sync_sticker_star_currency(player_object)
     existing = {}
-    for entry in player_object.get("card_albums") or []:
+    for entry in backfill_card_albums(player_object):
         if isinstance(entry, dict):
             existing.setdefault(_safe_int(entry.get("card_album_id")), entry)
 
@@ -518,8 +541,6 @@ def card_albums_wire(player_object):
     wired = []
     for album_id in defined:
         entry = existing.get(album_id)
-        if entry is None:
-            entry = _new_album_entry(album_id)
         wired.append(_wire_album(entry))
     return wired
 

@@ -832,9 +832,15 @@ def _renumber_clashes(save, from_game):
             continue
         keep = next((e for e in group if id(e) in game_ids), group[0])
         clashes.extend(e for e in group if e is not keep)
-    if not clashes:
-        return
+
     counter = max([save.get("instance_counter") or 0] + list(groups))
+    if not clashes:
+        if counter != (save.get("instance_counter") or 0):
+            save["instance_counter"] = counter
+            inventory = (save.get("sync_data") or {}).get("inventory")
+            if isinstance(inventory, dict):
+                inventory["instanceCounter"] = counter
+        return
     for entity in clashes:
         counter += 1
         entity["instance_id"] = counter
@@ -897,6 +903,8 @@ def apply_client_state(state):
             base = json.loads(json.dumps(save["sync_data"]))
         merge_into_save(save, base, state)
         clamp_inventory(save)
+
+        repair_order_timers(save)
         write_save(save)
         remember_client_state(device_id, state)
         return "merged"
@@ -1215,6 +1223,22 @@ COMMAND_HANDLERS = {
 }
 
 
+INT32_MAX = 2147483647
+
+
+def _clamp_int32_overflow(value):
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value > INT32_MAX:
+        return INT32_MAX
+    if isinstance(value, dict):
+        return {k: _clamp_int32_overflow(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clamp_int32_overflow(v) for v in value]
+    return value
+
+
 def _housekeeping_ack(save):
     now_ms = int(time.time() * 1000)
     mail = save["sync_data"]["mail"]["mail"]
@@ -1223,7 +1247,7 @@ def _housekeeping_ack(save):
             "command": 320,
             "when": now_ms,
             "data": {
-                "mail": mail.get("mail", []),
+                "mail": _clamp_int32_overflow(mail.get("mail", [])),
                 "last_timestamp": mail.get("last_timestamp", 0),
                 "checkMail": True,
             },

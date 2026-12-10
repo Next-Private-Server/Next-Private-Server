@@ -1,3 +1,5 @@
+from msm_protocol import SFSLong
+import random
 import copy
 import time
 
@@ -269,6 +271,14 @@ def _sanitize_friend_island(island):
         and _known_monster(b.get("monster_2"))
         and (not b.get("new_monster") or _known_monster(b.get("new_monster")))
     ]
+
+    structure_ids = {s.get("user_structure_id") for s in island["structures"]}
+    for slot in ("eggs", "breeding"):
+        island[slot] = [
+            e
+            for e in island[slot]
+            if "structure" not in e or e["structure"] in structure_ids
+        ]
     return _filtered(island, _REAL_FRIEND_ISLAND_KEYS)
 
 
@@ -338,6 +348,7 @@ def build_own_snapshot(player_object):
         "level": int(player_object.get("level") or 1),
         "xp": int(player_object.get("xp") or 0),
         "display_name": player_object.get("display_name") or "",
+        "tribe_name": str(player_object.get("tribe_name") or "")[:40],
         "profile": {
             "version": 1,
             "migration_ran": 3,
@@ -353,28 +364,126 @@ def build_own_snapshot(player_object):
 REAL_FRIEND_ID_OFFSET = 900000000
 
 
-def random_visit_data(player_object):
+_CODE_PREFIX = "NEXT"
+_SITE_CODE_LENGTH = 8
+
+
+def game_friend_code(code):
+    code = str(code or "")
+    return _CODE_PREFIX + code if len(code) == _SITE_CODE_LENGTH else code
+
+
+def site_friend_code(code):
+    bare = str(code or "").replace("-", "").replace(" ", "").upper()
+    if len(bare) == len(_CODE_PREFIX) + _SITE_CODE_LENGTH and bare.startswith(
+        _CODE_PREFIX
+    ):
+        return bare[len(_CODE_PREFIX) :]
+    return code
+
+
+_LAST_LOGIN_MARGIN_MS = 5 * 60 * 1000
+
+
+def _recent_login_ms():
+    return int(time.time() * 1000) - _LAST_LOGIN_MARGIN_MS
+
+
+_RANDOM_VISIT_ONLINE_TRIES = 3
+_RANDOM_VISIT_ONLINE_SECONDS = 5
+
+
+def _random_visit_object(player_object):
     import random as _random
 
-    friends = _friends_list(player_object) or []
-    candidates = [f for f in friends if f is not None and f.get("user_id")]
-    if not candidates:
+    candidates = [
+        (f.get("user_id"), None)
+        for f in (_friends_list(player_object) or [])
+        if f is not None and f.get("user_id")
+    ]
+    try:
+        import nps_online
+
+        if nps_online.is_configured():
+            for entry in real_friends_wire_list():
+                if is_real_friend_wire_id(entry.get("user_id") or 0):
+                    candidates.append((entry["user_id"], entry))
+    except Exception:
+        pass
+    _random.shuffle(candidates)
+    online_tries = 0
+    deadline = time.monotonic() + _RANDOM_VISIT_ONLINE_SECONDS
+    for user_id, entry in candidates:
+        if entry is None:
+            obj = friend_visit_object(player_object, user_id)
+        elif online_tries < _RANDOM_VISIT_ONLINE_TRIES and time.monotonic() < deadline:
+            online_tries += 1
+
+            obj = real_friend_visit_object(user_id)
+            if obj is not None and obj.get("islands"):
+                obj["display_name"] = entry.get("display_name") or obj.get(
+                    "display_name", ""
+                )
+                obj["level"] = entry.get("level") or obj.get("level", 1)
+            else:
+                obj = None
+        else:
+            continue
+        if obj is not None:
+            return obj
+    return None
+
+
+NORMAL_VISIT, COMPOSER_VISIT, TRIBAL_VISIT = 0, 1, 2
+TRIBAL_ISLAND_TYPE = 9
+COMPOSER_ISLAND_TYPES = (11, 106, 107, 108, 109)
+
+
+def random_island_kind(params):
+    kind = (params or {}).get("type")
+    kind = getattr(kind, "value", kind)
+    return kind if kind in (COMPOSER_VISIT, TRIBAL_VISIT) else NORMAL_VISIT
+
+
+def island_kind(island_type):
+    if island_type == TRIBAL_ISLAND_TYPE:
+        return TRIBAL_VISIT
+    return COMPOSER_VISIT if island_type in COMPOSER_ISLAND_TYPES else NORMAL_VISIT
+
+
+def pick_visit_island(islands, kind=NORMAL_VISIT):
+    matching = [
+        i
+        for i in islands
+        if i.get("structures") and island_kind(i.get("island")) == kind
+    ]
+    inhabited = [i for i in matching if i.get("monsters")]
+    return random.choice(inhabited or matching) if matching else None
+
+
+def random_visit_reply(friend_object, island, rated=False):
+    import msm_handlers
+
+    island_id = int(island.get("user_island_id") or 0)
+    visit = dict(friend_object, islands=[island], active_island=island_id)
+    visit.setdefault("clubboxes", [])
+    visit.setdefault("country", "US")
+    reply = msm_handlers._visit_reply(visit)
+    reply.pop("ratings", None)
+    if not reply.get("torch_gifts"):
+        reply.pop("torch_gifts", None)
+    reply["user_island"] = SFSLong(island_id)
+    reply["island_rated"] = rated
+    return reply
+
+
+def random_visit_data(player_object, wanted=NORMAL_VISIT):
+    obj = _random_visit_object(player_object)
+    islands = [i for i in (obj or {}).get("islands") or [] if i.get("user_island_id")]
+    island = pick_visit_island(islands, wanted)
+    if island is None:
         return {"success": False}
-    friend = _random.choice(candidates)
-    obj = friend_visit_object(player_object, friend.get("user_id"))
-    if obj is None:
-        return {"success": False}
-    islands = obj.get("islands") or []
-    island = islands[0] if islands else {}
-    return {
-        "success": True,
-        "friend_object": obj,
-        "user_island": island,
-        "island_id": island.get("user_island_id", 0) or island.get("island", 0),
-        "island_rated": False,
-        "torch_gifts": [],
-        "load_overlay": False,
-    }
+    return random_visit_reply(obj, island)
 
 
 def remove_local_friend(player_object, user_id):
@@ -408,7 +517,7 @@ def _real_friend_wire_entry(friend):
         "user_id": REAL_FRIEND_ID_OFFSET + int(account_id),
         "bbb_id": REAL_FRIEND_ID_OFFSET + int(account_id),
         "display_name": friend.get("display_name", ""),
-        "friend_code": friend.get("friend_code", ""),
+        "friend_code": game_friend_code(friend.get("friend_code")),
         "level": int(friend.get("level") or 1),
         "xp": int(friend.get("xp") or 0),
         "data": friend.get("data") or _DEFAULT_PROFILE_DATA,
@@ -416,7 +525,7 @@ def _real_friend_wire_entry(friend):
         "pp_info": "0",
         "is_favorite": False,
         "date_created": now,
-        "last_login": now,
+        "last_login": _recent_login_ms(),
         "total_starpower_collected": 0,
         "litByMe": 0,
         "litByFriend": 0,
@@ -455,34 +564,65 @@ def _real_request_wire_entry(req):
     if account_id is None:
         return None
     wire_id = REAL_FRIEND_ID_OFFSET + int(account_id)
-    now = int(time.time())
+    now = int(time.time() * 1000)
     return {
+        "request_type": "follow",
         "request_id": wire_id,
         "user_id": wire_id,
         "bbb_id": wire_id,
         "display_name": req.get("display_name", ""),
-        "friend_code": req.get("friend_code", ""),
+        "friend_code": game_friend_code(req.get("friend_code")),
         "level": 1,
         "xp": 0,
         "data": "{}",
         "pp_type": 0,
         "pp_info": "0",
         "date_created": now,
-        "last_login": now,
+        "last_login": _recent_login_ms(),
         "total_starpower_collected": 0,
+    }
+
+
+LOGIN_PLACEHOLDER_ID = REAL_FRIEND_ID_OFFSET - 1
+LOGIN_PLACEHOLDER_NAME = "you must log-in to add friends"
+
+LOGIN_PLACEHOLDER_CODE = "NPSPLACEHOLDER"
+
+
+OFFLINE_PLACEHOLDER_NAME = "Could not connect to NPS servers"
+
+
+def _login_placeholder(name=LOGIN_PLACEHOLDER_NAME):
+    now = int(time.time() * 1000)
+    return {
+        "bbb_id": LOGIN_PLACEHOLDER_ID,
+        "data": _DEFAULT_PROFILE_DATA,
+        "date_created": now,
+        "display_name": name,
+        "friend_code": LOGIN_PLACEHOLDER_CODE,
+        "last_login": _recent_login_ms(),
+        "level": 1,
+        "pp_info": "0",
+        "pp_type": 0,
+        "total_starpower_collected": 0,
+        "user_id": LOGIN_PLACEHOLDER_ID,
+        "xp": 0,
     }
 
 
 def discover_wire_list():
     import nps_online
 
-    if not nps_online.is_configured():
-        return []
+    state, candidates = nps_online.check_discoverable()
+    if state == "login":
+        return [_login_placeholder()]
+    if state == "offline":
+        return [_login_placeholder(OFFLINE_PLACEHOLDER_NAME)]
     known = {f.get("user_id") for f in real_friends_wire_list()}
     known |= {f.get("user_id") for f in real_outgoing_wire_list()}
     known |= {f.get("user_id") for f in real_pending_wire_list()}
     out = []
-    for candidate in nps_online.list_discoverable():
+    for candidate in candidates:
         entry = _real_friend_wire_entry(candidate)
         if entry is None or entry["user_id"] in known:
             continue
@@ -527,7 +667,7 @@ def real_pending_wire_list():
     if not nps_online.is_configured():
         return []
     out = []
-    now = int(time.time())
+    now = int(time.time() * 1000)
     for req in nps_online.list_friend_requests():
         account_id = req.get("account_id")
         if account_id is None:
@@ -535,18 +675,19 @@ def real_pending_wire_list():
         wire_id = REAL_FRIEND_ID_OFFSET + int(account_id)
         out.append(
             {
+                "request_type": "follow_me",
                 "request_id": wire_id,
                 "user_id": wire_id,
                 "bbb_id": wire_id,
                 "display_name": req.get("display_name", ""),
-                "friend_code": req.get("friend_code", ""),
+                "friend_code": game_friend_code(req.get("friend_code")),
                 "level": 1,
                 "xp": 0,
                 "data": "{}",
                 "pp_type": 0,
                 "pp_info": "0",
                 "date_created": now,
-                "last_login": now,
+                "last_login": _recent_login_ms(),
                 "total_starpower_collected": 0,
             }
         )
@@ -621,12 +762,17 @@ def _coerce_snapshot_island(island):
 
 
 def _remap_snapshot_ids(islands, account_id, wire_user_id):
+    import msm_repair
+
     base = 1000000000 + (int(account_id) % 10000) * 100000
     counters = {"monsters": 1000, "structures": 50000, "eggs": 90000}
     for index, island in enumerate(islands):
         island_id = base + index
         island["user_island_id"] = island_id
         island["user"] = wire_user_id
+        old_buildings = [
+            s.get("user_structure_id") for s in (island.get("structures") or [])
+        ]
         for slot in ("monsters", "structures", "eggs"):
             key = {
                 "monsters": "user_monster_id",
@@ -637,6 +783,17 @@ def _remap_snapshot_ids(islands, account_id, wire_user_id):
                 entry[key] = base + counters[slot]
                 entry["island"] = island_id
                 counters[slot] += 1
+
+        new_ids = {
+            old: s["user_structure_id"]
+            for old, s in zip(old_buildings, island.get("structures") or [])
+            if isinstance(old, int)
+        }
+        msm_repair.remap_buildings(island, new_ids)
+        msm_repair.clean_visit(island)
+        for slot in msm_repair.BUILDING_LISTS:
+            for entry in island.get(slot) or []:
+                entry["island"] = island_id
     return islands
 
 
@@ -699,7 +856,7 @@ def find_request(player_object, request_id):
 
 
 def pending_wire_list(player_object):
-    return [dict(r) for r in _requests_list(player_object)]
+    return [{"request_type": "follow_me", **r} for r in _requests_list(player_object)]
 
 
 def is_local_request(player_object, request_id):

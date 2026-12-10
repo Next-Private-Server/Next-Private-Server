@@ -15,6 +15,7 @@ import msm_clubbox
 import msm_minigames
 import msm_gamedata
 import msm_islands
+import msm_island_social
 from mod_api import event
 import msm_monsters
 import msm_quests
@@ -270,10 +271,14 @@ def _ensure_friend_code(player_object):
     import nps_online
 
     if not nps_online.is_configured():
-        code = "NOT LOGGED"
+
+        code = "SIGNINTONPS"
     else:
+        import msm_friends
+
         code = (
-            nps_online.active_friend_code() or f"{nps_online .active_account_id ():06d}"
+            msm_friends.game_friend_code(nps_online.active_friend_code())
+            or f"{nps_online .active_account_id ():06d}"
         )
     player_object["friend_code"] = code
     profile = player_object.get("profile")
@@ -563,6 +568,7 @@ def _repair(player_object, username=None):
     msm_islands.repair_island_tiles(player_object)
     msm_composer.repair_composer_data(player_object)
     msm_clubbox.backfill_clubbox_unlock(player_object)
+    msm_cardalbum.backfill_card_albums(player_object)
     _ensure_mailbox(player_object, username)
     msm_islands.write_nps_structure_button_config(player_object)
 
@@ -570,6 +576,7 @@ def _repair(player_object, username=None):
 def handle_gs_player(username, params):
     root, player_object = load_player(username)
     _repair(player_object, username)
+    msm_islands.rename_old_tribes(player_object)
     for _island in player_object.get("islands") or []:
         if isinstance(_island, dict):
             for _structure in _island.get("structures") or []:
@@ -620,9 +627,9 @@ def handle_gs_player(username, params):
         "success": True,
         "friends": friends,
         "pending": msm_friends.pending_wire_list(player_object),
-        "requests": msm_friends.pending_wire_list(player_object),
+        "requests": [],
         "tribes": [],
-        "top_tribes": [],
+        "top_tribes": msm_island_social.top_tribes(),
         "global_battle_rankings": {"rankTable0": [], "rankTable1": []},
     }
     wired_player = coerce_wire_types(player_object)
@@ -846,7 +853,11 @@ def _with_monster_update_event(event_name, command, fn):
     def handler(username, params):
         result, update = fn(username, params)
 
-        if isinstance(result, dict) and result.get("success"):
+        if (
+            isinstance(result, dict)
+            and result.get("success")
+            and mod_api.has_event_listeners(event_name)
+        ):
             root, player_object = load_player(username)
             commands = mod_api.fire_event(
                 event_name,
@@ -1408,10 +1419,10 @@ def _get_friends(username, params):
     return {
         "success": True,
         "friends": friends,
-        "pending": outgoing,
-        "requests": incoming,
+        "pending": incoming + outgoing,
+        "requests": [],
         "tribes": [],
-        "top_tribes": [],
+        "top_tribes": msm_island_social.top_tribes(),
         "global_battle_rankings": {"rankTable0": [], "rankTable1": []},
     }
 
@@ -1430,6 +1441,7 @@ def _send_friend_request(username, params):
     import nps_online
 
     code = str(_first_param(params, ("friend_code", "code"), "") or "").strip()
+    code = msm_friends.site_friend_code(code)
 
     def notice(key, success):
         return [
@@ -1443,10 +1455,11 @@ def _send_friend_request(username, params):
             ),
         ]
 
+    placeholder = code.replace("-", "").upper() == msm_friends.LOGIN_PLACEHOLDER_CODE
+    if placeholder or not nps_online.is_configured():
+        return notice("friend_offline", False)
     if not code:
         return notice("friend_code_missing", False)
-    if not nps_online.is_configured():
-        return notice("friend_offline", False)
 
     status = nps_online.send_friend_request(code)
     if status in (251, 388):
@@ -1455,7 +1468,9 @@ def _send_friend_request(username, params):
             msm_friends.real_friends_wire_list() + msm_friends.real_outgoing_wire_list()
         ):
             if (
-                str(candidate.get("friend_code", "")).replace("-", "").lower()
+                str(msm_friends.site_friend_code(candidate.get("friend_code", "")))
+                .replace("-", "")
+                .lower()
                 == code.replace("-", "").lower()
             ):
                 entry = candidate
@@ -1796,6 +1811,14 @@ def _friends_fingerprint(player_object):
         ]
     except Exception:
         online = []
+
+    online = [
+        [
+            {k: v for k, v in entry.items() if k not in ("date_created", "last_login")}
+            for entry in group
+        ]
+        for group in online
+    ]
     return json.dumps(
         [
             player_object.get("nps_fake_friends") or [],
@@ -3212,9 +3235,9 @@ GAMEPLAY_HANDLERS = {
     "gs_get_friends": _get_friends,
     "gs_get_island_rank": _simple(msm_islands.get_island_rank),
     "gs_get_messages": _get_messages,
-    "gs_get_random_tribes": _generic_success(["tribes"]),
-    "gs_get_ranked_island_data": _generic_success(["islands"]),
-    "gs_get_top10_island_data": _generic_success(["islands"]),
+    "gs_get_random_tribes": msm_island_social.random_tribes,
+    "gs_get_ranked_island_data": msm_island_social.ranked_island,
+    "gs_get_top10_island_data": msm_island_social.top10,
     "gs_get_torchgifts": _get_torchgifts,
     "gs_collect_torchgift": _collect_torchgift,
     "gs_currency_conversion": _currency_conversion_handler,
@@ -3232,7 +3255,7 @@ GAMEPLAY_HANDLERS = {
     "client_keep_alive": _client_keep_alive,
     "keep_alive": _client_keep_alive,
     "metric_event": _metric_event,
-    "gs_get_tribal_island_data": _generic_success(["tribe", "members"]),
+    "gs_get_tribal_island_data": msm_island_social.tribal_island,
     "gs_hype_game": _simple(msm_clubbox.hype_game),
     "gs_update_dish_harmonizer_target": _with_structure_update(
         "gs_update_dish_harmonizer_target",
@@ -3278,7 +3301,7 @@ GAMEPLAY_HANDLERS = {
     "gs_player_encore_state": _simple(msm_rewardtracks.player_encore_state),
     "gs_process_unclaimed_purchases": _generic_success(),
     "gs_delete_account": _generic_success(),
-    "gs_report_user": _generic_success(),
+    "gs_report_user": msm_island_social.report_user,
     "gs_referral_request": _generic_success(),
     "gs_offer_completed": _generic_success(),
     "gs_paywall_updated": _generic_success(),
@@ -3286,13 +3309,13 @@ GAMEPLAY_HANDLERS = {
     "gs_socialfeed": _generic_success(["items"]),
     "gs_sync_friends": _generic_success(["friends"]),
     "gs_friend_discover_refresh": _friend_discover,
-    "gs_get_random_visit_data": _random_visit_handler,
+    "gs_get_random_visit_data": msm_island_social.random_visit,
     "gs_visit_specific_friend_island": _get_friend_visit_data,
     "gs_send_facebook_help": _generic_success(),
     "gs_collect_invite_reward": _generic_success(),
     "gs_join_tribe": _join_tribe_handler,
     "gs_send_tribe_invite": _generic_success(),
-    "gs_send_tribe_request": _generic_success(),
+    "gs_send_tribe_request": msm_island_social.join_tribe_request,
     "gs_cancel_tribe_request": _generic_success(),
     "gs_kick_tribe_request": _generic_success(),
     "gs_decline_all_tribal_invites": _generic_success(),
@@ -3334,7 +3357,7 @@ GAMEPLAY_HANDLERS = {
         "gs_purchase_evo_powerup_unlock", msm_box.purchase_evo_powerup_unlock
     ),
     "gs_purchase_flip_mini_game": _simple(msm_rewards.purchase_flip_mini_game),
-    "gs_rate_island": _generic_success(),
+    "gs_rate_island": msm_island_social.rate_island,
     "gs_refresh_tribe_requests": _generic_success(["requests"]),
     "gs_save_composer_track": _simple(msm_composer.save_composer_track),
     "gs_set_last_timed_theme": _simple(msm_islands.set_last_timed_theme),

@@ -19,7 +19,7 @@ from msm_protocol import SFSLong, decode_sfsobject, encode_sfsobject
 
 AUTH_URL = "https://auth.bbbgame.net/auth/api/token"
 WS_URL = "wss://msm-mobile-prod-v2.bbbgame.net:443/msm/socket"
-CLIENT_VERSION = "5.7.6"
+CLIENT_VERSION = "5.8.0"
 CLIENT_OS = "9"
 CLIENT_DEVICE = "V2241A"
 DEVICE_VENDOR = "vivo"
@@ -40,7 +40,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _server_access_key() -> str:
-    return _env_str("NPS_MSM_ACCESS_KEY", "a4513fd9-e829-4e84-ac3d-f2348237b25d")
+    return _env_str("NPS_MSM_ACCESS_KEY", "e4afe1ed-f1fb-4145-ae1d-567e7a802fcd")
 
 
 def _frame(

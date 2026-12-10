@@ -176,10 +176,12 @@ def _normalize_clubbox_data(data, act_id, player_object, tokens=None):
         )
     elif act_id > 0:
         existing_started_at = _safe_int(data.get("started_at"))
+
+        start = _current_act_event_start_date()
         data["started_at"] = SFSLong(
             existing_started_at
-            if existing_started_at > 0
-            else _current_act_event_start_date()
+            if 0 < existing_started_at < start
+            else start - _ACT_EVENT_WINDOW_MS
         )
         if _safe_int(data.get("island")) < 1:
             data["island"] = SFSLong(
@@ -200,8 +202,7 @@ def _ensure_clubboxes(player_object):
     if not any(box.get("act") == -1 for box in clubboxes if isinstance(box, dict)):
         clubboxes.insert(0, _empty_clubbox())
 
-    current_act = _current_act_id(player_object)
-    for act_id in range(1, current_act + 1):
+    for act_id in _defined_act_ids():
         if not any(
             box.get("act") == act_id for box in clubboxes if isinstance(box, dict)
         ):
@@ -302,6 +303,10 @@ def _acts():
     return _cache["acts"]
 
 
+def _defined_act_ids():
+    return sorted({_safe_int(act_id) for act_id in _acts() if _safe_int(act_id) > 0})
+
+
 def _current_act_id(player_object=None):
 
     if player_object is not None:
@@ -342,8 +347,6 @@ def db_clubbox_acts(username, params):
 def gs_timed_events(username, params):
     data = dict(load_db_json("gs_timed_events") or {})
     events = list(data.get("timed_event_list") or [])
-    _, player_object = load_player(username)
-    act_id = _current_act_id(player_object)
     events = [
         e for e in events if str(e.get("event_type", "")) != "ClubboxAvailability"
     ]
@@ -351,7 +354,7 @@ def gs_timed_events(username, params):
     start_date = _current_act_event_start_date()
     if _clubbox_open():
 
-        for candidate_act in range(1, act_id + 1):
+        for candidate_act in _defined_act_ids():
             events.append(
                 {
                     "end_date": _current_act_event_end_date(),
@@ -647,7 +650,10 @@ def create_clubbox(username, params):
     if not _clubbox_open():
         return {"success": False, "message": "Clubbox is currently closed."}
     root, player_object = load_player(username)
-    act_id = _current_act_id(player_object)
+    act_id = _safe_int(params.get("act_id"))
+    if act_id <= 0 or act_id not in _acts():
+        act_id = _current_act_id(player_object)
+    player_object["last_clubbox"] = act_id
     island_uid = _active_island_uid(player_object, params)
 
     tokens = _clubbox_tokens(player_object)

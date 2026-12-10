@@ -20,11 +20,14 @@ _mod_db_names = set()
 
 _UNCACHED_DB_NAMES = {"gs_timed_events"}
 
+_chunk_names_cache = {}
+
 
 def clear_db_cache():
 
     _db_cache.clear()
     _mod_db_names.clear()
+    _chunk_names_cache.clear()
 
 
 def mod_db_names():
@@ -50,6 +53,8 @@ def load_db_json(name):
 
 
 def db_chunk_names(name):
+    if name in _chunk_names_cache:
+        return _chunk_names_cache[name]
     if db_dir is None:
         raise RuntimeError("msm_store.db_dir not configured")
     prefix = name + "_"
@@ -60,7 +65,9 @@ def db_chunk_names(name):
             found.append((1, stem))
         elif stem.startswith(prefix) and stem[len(prefix) :].isdigit():
             found.append((int(stem[len(prefix) :]), stem))
-    return [stem for _, stem in sorted(found)]
+    result = [stem for _, stem in sorted(found)]
+    _chunk_names_cache[name] = result
+    return result
 
 
 def load_db_chunks(name):
@@ -161,7 +168,14 @@ def _force_market_visible(items, id_key):
         return items
     return [
         (
-            {**entry, "view_in_market": 1, "time_availability": 255, "requirements": []}
+            {
+                **entry,
+                "view_in_market": 1,
+                "available": 1,
+                "always_avail": 1,
+                "time_availability": 255,
+                "requirements": [],
+            }
             if isinstance(entry, dict)
             else entry
         )
@@ -184,7 +198,29 @@ def _patch_unlock_all_market(command, payload):
         items = payload.get("costume_data")
         if isinstance(items, list):
             payload["costume_data"] = [
-                {**c, "ignore_locks": 1} if isinstance(c, dict) else c for c in items
+                (
+                    {
+                        **c,
+                        "ignore_locks": 1,
+                        "hidden": 0,
+                        "always_visible": 1,
+                        "unlock_purchased": 1,
+                    }
+                    if isinstance(c, dict)
+                    else c
+                )
+                for c in items
+            ]
+    elif command.startswith("db_store_v2"):
+        items = payload.get("store_item_data")
+        if isinstance(items, list):
+            payload["store_item_data"] = [
+                (
+                    {**item, "enabled": 1, "exclude": 0, "unlock_level": 0}
+                    if isinstance(item, dict)
+                    else item
+                )
+                for item in items
             ]
     return payload
 

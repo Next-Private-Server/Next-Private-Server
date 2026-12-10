@@ -2022,6 +2022,9 @@ def _grant_num(num_genes):
     )
 
 
+_HARMONIZER_GENE_COUNTS = (1, 2, 3, 4)
+
+
 def _pool_for(definition, num_genes):
     return [
         m
@@ -2047,7 +2050,7 @@ def ensure_dish_harmonizer_targets(island, structure):
         or {}
     )
     state = _target_state(structure)
-    for g in (2, 3):
+    for g in _HARMONIZER_GENE_COUNTS:
         key = str(g)
         pool = _pool_for(definition, g)
         entry = state.get(key)
@@ -2063,7 +2066,7 @@ def _target_list(structure):
     state = _target_state(structure)
     return [
         {"c": int(state[str(g)].get("c", 0) or 0), "t": state[str(g)]["t"], "g": g}
-        for g in (2, 3)
+        for g in _HARMONIZER_GENE_COUNTS
         if isinstance(state.get(str(g)), dict) and state[str(g)].get("t")
     ]
 
@@ -2102,7 +2105,7 @@ def _pick_results(definition, structure):
     primary = definition.get("primary_gene", "")
     state = _target_state(structure)
     ready = []
-    for g in (2, 3):
+    for g in _HARMONIZER_GENE_COUNTS:
         entry = state.get(str(g))
         if (
             isinstance(entry, dict)
@@ -2171,9 +2174,13 @@ def dish_harmonizer_wire_data(player_object, structure):
         data["target_results"] = list(structure.get("dish_harmonizer_hits") or [])
         monster_results = []
         for r in pending:
-            entry = {"t": r.get("t", 0), "i": r.get("_i", 0), "n": r.get("_n", "")}
-            if r.get("_c"):
-                entry["c"] = r["_c"]
+
+            entry = {
+                "t": r.get("t", 0),
+                "i": r.get("_i", 0),
+                "n": r.get("_n", ""),
+                "c": r.get("_c") or [],
+            }
             monster_results.append(entry)
         data["monster_results"] = monster_results
     return data

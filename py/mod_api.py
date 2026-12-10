@@ -137,6 +137,21 @@ def cache_set(key, value):
         return False
 
 
+def has_event_listeners(event_name):
+    if _EVENT_HOOKS.get(event_name):
+        return True
+    runtime = _java_runtime()
+    if not runtime:
+        return False
+    check = getattr(runtime, "hasEventListeners", None)
+    if check is None:
+        return True
+    try:
+        return bool(check(event_name))
+    except Exception:
+        return True
+
+
 def fire_event(event_name, **kwargs):
     for fn in _EVENT_HOOKS.get(event_name, ()):
         try:

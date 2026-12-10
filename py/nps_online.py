@@ -1,5 +1,8 @@
 import hashlib
 import hmac
+import http.client
+import io
+import urllib.parse
 import json
 import logging
 import os
@@ -271,7 +274,81 @@ def _refresh_session():
     return True
 
 
+_IDLE_CONNECTIONS = []
+_IDLE_LOCK = threading.Lock()
+_IDLE_LIMIT = 4
+
+_IDLE_SECONDS = 15
+
+
+def _urlopen(req):
+    url = urllib.parse.urlsplit(req.full_url)
+    if url.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(
+        url.netloc
+    ):
+        return urllib.request.urlopen(req, context=_ssl_context(), timeout=4)
+    target = url.path + ("?" + url.query if url.query else "")
+    key = (url.scheme, url.netloc)
+    while True:
+        conn = None
+        with _IDLE_LOCK:
+            fresh_since = time.monotonic() - _IDLE_SECONDS
+            for entry in [e for e in _IDLE_CONNECTIONS if e[2] < fresh_since]:
+                _IDLE_CONNECTIONS.remove(entry)
+                entry[1].close()
+            for index, (idle_key, idle, _used) in enumerate(_IDLE_CONNECTIONS):
+                if idle_key == key:
+                    conn = _IDLE_CONNECTIONS.pop(index)[1]
+                    break
+        reused = conn is not None
+        if conn is None:
+            if url.scheme == "https":
+                conn = http.client.HTTPSConnection(
+                    url.netloc, context=_ssl_context(), timeout=4
+                )
+            else:
+                conn = http.client.HTTPConnection(url.netloc, timeout=4)
+        try:
+            conn.request(
+                req.get_method(),
+                target,
+                body=req.data,
+                headers=dict(req.header_items()),
+            )
+            resp = conn.getresponse()
+            body = resp.read()
+        except (ConnectionError, http.client.BadStatusLine):
+            conn.close()
+
+            if reused:
+                continue
+            raise
+        except Exception:
+            conn.close()
+            raise
+        if resp.will_close:
+            conn.close()
+        else:
+            with _IDLE_LOCK:
+                _IDLE_CONNECTIONS.append((key, conn, time.monotonic()))
+                while len(_IDLE_CONNECTIONS) > _IDLE_LIMIT:
+                    _IDLE_CONNECTIONS.pop(0)[1].close()
+        if resp.status >= 300:
+            raise urllib.error.HTTPError(
+                req.full_url, resp.status, resp.reason, resp.headers, io.BytesIO(body)
+            )
+        return io.BytesIO(body)
+
+
+_LAST_ERROR = threading.local()
+
+
+def last_error():
+    return getattr(_LAST_ERROR, "text", None)
+
+
 def _request(method, path, body_obj=None, _retrying=False):
+    _LAST_ERROR.text = None
     _load_desktop_config()
     if not _SERVER_URL:
         return None
@@ -300,7 +377,7 @@ def _request(method, path, body_obj=None, _retrying=False):
         method=method,
     )
     try:
-        with urllib.request.urlopen(req, context=_ssl_context(), timeout=4) as resp:
+        with _urlopen(req) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 401 and not _retrying and _refresh_session():
@@ -320,6 +397,7 @@ def _request(method, path, body_obj=None, _retrying=False):
         logger.warning(
             "nps_online %s %s failed: %s: %s", method, path, e.__class__.__name__, e
         )
+        _LAST_ERROR.text = str(getattr(e, "reason", None) or e) or e.__class__.__name__
         return None
 
 
@@ -404,7 +482,7 @@ def list_friends():
 def fetch_friend_snapshot(account_id):
     if not is_configured():
         return None
-    result = _request("GET", "/api/friend/snapshot?account_id=%d" % int(account_id))
+    result = _request("GET", "/api/friend/snapshot?account_id=%d&v=2" % int(account_id))
     if not result or result.get("code") != 319:
         return None
     return result.get("snapshot")
@@ -436,6 +514,19 @@ def list_discoverable():
     if not is_configured():
         return []
     return _cached_list("discover", "/api/friend/discover", 61)
+
+
+def check_discoverable():
+    if not is_configured():
+        return "login", []
+    result = _request("GET", "/api/friend/discover")
+    if result is None:
+        return "offline", list(_LIST_CACHE.get("discover", (0, []))[1])
+    if result.get("code") != 61:
+        return "login", []
+    value = result.get("requests") or result.get("friends") or []
+    _LIST_CACHE["discover"] = (time.time(), value)
+    return "ok", value
 
 
 def accept_friend_request(account_id):

@@ -318,16 +318,67 @@ def request_shutdown(wait=True):
     return completed
 
 
+_LOOP_BEAT = [time.monotonic()]
+
+
+def _memory_summary():
+    out = []
+    for path, keys in (
+        ("/proc/meminfo", ("MemAvailable", "SwapFree")),
+        ("/proc/self/status", ("VmRSS",)),
+    ):
+        try:
+            with open(path) as handle:
+                for line in handle:
+                    if line.split(":")[0] in keys:
+                        out.append(" ".join(line.split()))
+        except OSError:
+            pass
+    return ", ".join(out) or "memory unknown"
+
+
+def _stall_monitor():
+
+    import traceback
+
+    reported = False
+    while not _SHUTDOWN_REQUESTED:
+        time.sleep(2.0)
+        stalled = time.monotonic() - _LOOP_BEAT[0]
+        if stalled < 8:
+            reported = False
+            continue
+        if reported:
+            continue
+        reported = True
+        print(
+            f"[Bridge health] event loop stalled {stalled:.0f}s ({_memory_summary()})"
+        )
+        names = {t.ident: t.name for t in threading.enumerate()}
+        for ident, frame in sys._current_frames().items():
+            if ident == threading.get_ident():
+                continue
+            last = traceback.extract_stack(frame)[-3:]
+            where = " < ".join(
+                f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(last)
+            )
+            print(f"[Bridge health] stall thread {names.get(ident, ident)}: {where}")
+
+
 async def _force_exit_watchdog(delay=5.0):
 
+    threading.Thread(target=_stall_monitor, name="stall-monitor", daemon=True).start()
     previous = time.monotonic()
     expected = len(set(map(int, SETTINGS.get("http_ports") or [80])))
     online = False
     while not _SHUTDOWN_REQUESTED:
         await asyncio.sleep(0.1)
         now = time.monotonic()
+        _LOOP_BEAT[0] = now
         if now - previous >= 10:
-            print(f"[Bridge health] event loop delayed {now - previous:.1f}s")
+            print(
+                f"[Bridge health] event loop delayed {now - previous:.1f}s ({_memory_summary()})"
+            )
         previous = now
         ready = len(_UVICORN_SERVERS) == expected and all(
             server.started for server in _UVICORN_SERVERS
@@ -1167,8 +1218,8 @@ def _download_entries():
     return entries
 
 
-CLIENT_VERSION = "5.7.6"
-CLIENT_BUILD = "516"
+CLIENT_VERSION = "5.8.0"
+CLIENT_BUILD = "518"
 
 
 def _build_downloads_xml(entries):

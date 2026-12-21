@@ -45,13 +45,18 @@ def is_direct_box_placement_id(requested_id, island_type):
     return is_box_monster_entity(get_monster_definition(requested_id))
 
 
-_DIRECT_PLACEMENT_CLASSES = ("CLASS_DIPSTER",)
+_DIRECT_PLACEMENT_CLASS_PREFIXES = ("CLASS_DIPSTER",)
 
 
 def requires_direct_placement(definition, island_type):
     if island_type in (10, 11, 12, 22):
         return True
-    if definition and definition.get("class") in _DIRECT_PLACEMENT_CLASSES:
+    # Monster definitions carry their class in "fam" (e.g. CLASS_DIPSTER,
+    # CLASS_DIPSTER_ASTRAL); there is no "class" key.
+    class_name = str(
+        (definition or {}).get("class") or (definition or {}).get("fam") or ""
+    ).upper()
+    if class_name.startswith(_DIRECT_PLACEMENT_CLASS_PREFIXES):
         return True
 
     return False

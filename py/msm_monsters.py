@@ -76,6 +76,7 @@ def _deduct_egg_purchase_cost(player_object, monster_id):
 
 from msm_gamedata import (
     all_monster_ids,
+    monster_rarity_tier,
     allocate_user_monster_id,
     build_paironormal_modes,
     choose_breeding_result_monster,
@@ -1012,10 +1013,19 @@ def mute_monster(username, params):
 
 
 def _monster_rarity(definition):
-    cls = (definition.get("class") or "").upper() if definition else ""
-    if "EPIC" in cls:
+    # Rarity is not part of the monster class ("fam" holds the element class),
+    # so use the rare/epic monster tables instead.
+    if not definition:
+        return "common"
+    monster_id = definition.get("monster_id")
+    if monster_id:
+        tier = monster_rarity_tier(monster_id)
+        if tier != "common":
+            return tier
+    name = str(definition.get("common_name") or "").lower()
+    if name.startswith("epic "):
         return "epic"
-    if "RARE" in cls:
+    if name.startswith("rare "):
         return "rare"
     return "common"
 

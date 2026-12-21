@@ -2255,6 +2255,19 @@ def _buy_egg_handler(username, params):
         if commands:
             save_player(username, root)
     started = result.pop("user_synthesizing_data", None)
+    if started is not None and result.get("success"):
+        # Ethereal Workshop (island type 24): the client crashes shortly after
+        # receiving the extra gs_start_synthesizing frame. The synthesizer state
+        # is already saved server-side, so the egg shows up without it.
+        try:
+            _root, _player = load_player(username)
+            _island = msm_monsters.find_island(
+                _player, msm_monsters.get_active_island_id(_player)
+            )
+            if msm_monsters.island_type_of(_island) == 24:
+                started = None
+        except Exception:
+            logger.exception("could not determine island type for buy_egg")
     frames = [("gs_buy_egg", result)]
     if started is not None:
         frames.append(

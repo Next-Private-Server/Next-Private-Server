@@ -1,0 +1,98 @@
+name: Something is broken
+description: The game or the launcher does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Answer every question, or we cannot fix it. You can write in your own language.
+        Pode escrever em português. Можно писать по-русски.
+  - type: dropdown
+    id: game
+    attributes:
+      label: Which game?
+      options:
+        - My Singing Monsters
+        - Dawn of Fire
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: What are you playing on?
+      options:
+        - Android
+        - Windows
+        - Linux
+        - iPhone or iPad
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model
+      description: "Phone: look in Settings, About phone. PC: the computer model, or just \"PC\"."
+      placeholder: Samsung Galaxy A15
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: System version
+      placeholder: Android 14, Windows 11, iOS 18
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NPS version
+      description: It is written at the top of the NPS launcher.
+      placeholder: v16
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it go wrong?
+      options:
+        - Installing the launcher
+        - Downloading the game or game data
+        - Logging in or "connection issue"
+        - The game crashes or closes
+        - Something in the game is missing or wrong
+        - Mods
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do before it broke?
+      description: Step by step. Which island, which monster, which button?
+      placeholder: |
+        1. I went to Plant Island
+        2. I bought a Noggin
+        3. I pressed the map button
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: Say what you see. Copy the error message if there is one. "Not working" is not enough.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshot, video or log
+      description: Drag files here. This helps a lot.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I have the newest NPS version.
+          required: true
+        - label: I looked and nobody reported this yet.
+          required: true

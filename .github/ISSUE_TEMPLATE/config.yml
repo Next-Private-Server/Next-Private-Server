@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Just want to chat or ask something? (Discord)
+    url: https://discord.gg/e5BkVyChjQ
+    about: Questions and help from other players. Please do not open an issue for chat.
+  - name: News and updates (Telegram)
+    url: https://t.me/NPSAnnoucements
+    about: New versions are announced here.

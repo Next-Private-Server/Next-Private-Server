@@ -1,0 +1,100 @@
+name: Issue helper
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Issue number
+        required: true
+      dry_run:
+        description: Only print the replies in the log
+        type: boolean
+        default: true
+
+concurrency:
+  group: issue-${{ github.event.issue.number || inputs.number }}
+
+jobs:
+  check:
+    if: github.event.sender.type != 'Bot' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      number: ${{ steps.check.outputs.number }}
+      dry: ${{ steps.check.outputs.dry }}
+      copilot: ${{ steps.check.outputs.copilot }}
+      asked: ${{ steps.check.outputs.asked }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/triage
+      - id: check
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { run } = require(`${process.env.GITHUB_WORKSPACE}/.github/triage/check.js`);
+            await run({ github, context, core });
+
+  copilot:
+    needs: check
+    if: vars.COPILOT_TRIAGE == 'true' && needs.check.outputs.copilot == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      copilot-requests: write
+    outputs:
+      reply: ${{ steps.ask.outputs.reply }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/triage
+      - run: npm install -g @github/copilot
+      - id: ask
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.check.outputs.number }}
+          ASKED: ${{ needs.check.outputs.asked }}
+        run: |
+          {
+            cat .github/triage/prompt.md
+            echo "README:"; gh api "repos/$GITHUB_REPOSITORY/readme" -H "Accept: application/vnd.github.raw" | head -c 4000
+            echo; echo "LATEST RELEASE NOTES:"; gh release view -R "$GITHUB_REPOSITORY" --json tagName,body --jq '.tagName + "\n" + .body' | head -c 6000
+            echo; echo "OPEN ISSUES:"; gh issue list -R "$GITHUB_REPOSITORY" --state open -L 100 --json number,title --jq ".[] | select(.number != $NUMBER) | \"#\(.number) \(.title | .[0:120])\""
+            echo; echo "ALREADY ASKED:"; printf '%s\n' "$ASKED"
+            echo; echo "THE NEW ISSUE:"; gh issue view "$NUMBER" -R "$GITHUB_REPOSITORY" --json title,body --jq '.title + "\n" + .body' | head -c 6000
+          } > "$RUNNER_TEMP/prompt.txt"
+          mkdir "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty"
+          copilot -p "$(cat "$RUNNER_TEMP/prompt.txt")" -s --deny-tool=shell --deny-tool=write > "$RUNNER_TEMP/reply.txt"
+          end="END_$(openssl rand -hex 12)"
+          { echo "reply<<$end"; head -c 1500 "$RUNNER_TEMP/reply.txt"; echo; echo "$end"; } >> "$GITHUB_OUTPUT"
+
+  reply:
+    needs: [check, copilot]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v8
+        env:
+          REPLY: ${{ needs.copilot.outputs.reply }}
+          NUMBER: ${{ needs.check.outputs.number }}
+          DRY: ${{ needs.check.outputs.dry }}
+        with:
+          script: |
+            const mark = '<!-- nps-copilot -->';
+            const text = (process.env.REPLY || '').trim().replace(/@/g, '@\u200b');
+            if (!text || text === 'NOTHING') return;
+            core.info(text);
+            if (process.env.DRY === 'true') return;
+            const issue_number = Number(process.env.NUMBER);
+            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number });
+            if (comments.some((c) => c.user.type === 'Bot' && c.body.includes(mark))) return;
+            const body = `${mark}\n${text}\n\n_Automatic reply from Copilot. It can be wrong._`;
+            await github.rest.issues.createComment({ ...context.repo, issue_number, body });

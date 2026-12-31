@@ -1,0 +1,26 @@
+name: I have an idea
+description: Ask for something new
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should be added?
+      description: One idea per issue. You can write in your own language.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: This is about NPS (My Singing Monsters), not another game like Snake Rivals or Dragon City.
+          required: true
+        - label: I looked and nobody asked for this yet.
+          required: true

@@ -44,10 +44,41 @@ function review(issue, latest) {
   return asks;
 }
 
-function comment(asks) {
+const STEPS = {
+  en: [
+    'Open the launcher and tap the 3 lines at the top left.',
+    'Scroll down, tap "Dev Mode: OFF", then "Enable anyway".',
+    'Make the bug happen again.',
+    'Open the 3 lines again and tap "Server logs".',
+    'Scroll **all the way down**, take a screenshot and send it here.',
+  ],
+  ru: [
+    'Откройте лаунчер и нажмите на 3 полоски слева вверху.',
+    'Пролистайте вниз, нажмите «Dev Mode: OFF», затем «Всё равно включить».',
+    'Повторите ошибку ещё раз.',
+    'Снова откройте 3 полоски и нажмите «Server logs».',
+    'Пролистайте **в самый низ**, сделайте скриншот и отправьте сюда.',
+  ],
+};
+
+function logSteps(body) {
+  const list = (steps) => steps.map((step, i) => `${i + 1}. ${step}`).join('\n');
+  const russian = /[а-яё]/i.test(body) ? `\n\n${list(STEPS.ru)}` : '';
+  return `**Send us the server logs:**\n\n${list(STEPS.en)}${russian}`;
+}
+
+function needsLogs(body) {
+  const found = answers(body);
+  if ('What should be added?' in found) return false;
+  if (found['What are you playing on?'] === 'iPhone or iPad') return false;
+  if (found['Where does it go wrong?'] === 'Installing the launcher') return false;
+  return !found['Server logs'];
+}
+
+function comment(asks, logs = '') {
   return `${MARK}\nHi! This is an automatic reply. We need a bit more before we can look at this:\n\n${asks
     .map((ask) => `- ${ask}`)
-    .join('\n')}\n\nAnswer in a comment below, or edit your first message.`;
+    .join('\n')}${logs ? `\n\n${logs}` : ''}\n\nAnswer in a comment below, or edit your first message.`;
 }
 
 async function run({ github, context, core }) {
@@ -78,19 +109,22 @@ async function run({ github, context, core }) {
     core.warning(`No latest release: ${error.message}`);
   }
   const asks = review(issue, latest);
-  core.info(asks.length ? comment(asks) : 'Nothing missing.');
+  const logs = needsLogs(issue.body || '') ? logSteps(issue.body || '') : '';
+  const missing = asks.length || logs;
+  const reply = comment(asks.length ? asks : ['The server logs, see below.'], logs);
+  core.info(missing ? reply : 'Nothing missing.');
   core.setOutput('copilot', dispatch || context.payload.action === 'opened');
   core.setOutput('asked', asks.join('\n'));
   if (dry) return;
 
-  if (!asks.length) {
+  if (!missing) {
     if (waiting) await unlabel();
     return;
   }
   const comments = await github.paginate(github.rest.issues.listComments, { ...repo, issue_number });
   if (comments.some((c) => c.user.type === 'Bot' && c.body.includes(MARK))) return;
   await github.rest.issues.addLabels({ ...repo, issue_number, labels: [LABEL] });
-  await github.rest.issues.createComment({ ...repo, issue_number, body: comment(asks) });
+  await github.rest.issues.createComment({ ...repo, issue_number, body: reply });
 }
 
-module.exports = { run, review, comment, answers };
+module.exports = { run, review, comment, answers, needsLogs, logSteps };

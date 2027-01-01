@@ -85,8 +85,20 @@ body:
   - type: textarea
     id: media
     attributes:
-      label: Screenshot, video or log
+      label: Screenshot or video
       description: Drag files here. This helps a lot.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server logs
+      description: |
+        Logs are hidden until Dev Mode is on. Do exactly this:
+        1. Open the launcher and tap the 3 lines at the top left.
+        2. Scroll down, tap "Dev Mode: OFF", then "Enable anyway".
+        3. Make the bug happen again.
+        4. Open the 3 lines again and tap "Server logs".
+        5. Scroll ALL the way down, take a screenshot and drag it here.
+        iPhone, or the launcher will not install? Leave this empty.
   - type: checkboxes
     id: checks
     attributes:

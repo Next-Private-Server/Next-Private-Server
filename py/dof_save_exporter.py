@@ -73,7 +73,7 @@ def export_save_json(email: str, password: str) -> str:
             "gpg_version": "2",
         },
     )
-    if not login.get("ok", True) is True and not login.get("access_token"):
+    if login.get("ok", True) is not True and not login.get("access_token"):
         raise DofExportError("Login failed - check the email and password.")
     access_token = login.get("access_token")
     if not access_token:
